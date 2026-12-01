@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TA-07 Reinforcement Learning | Q-Learning Kurir Paket</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .navbar { background: linear-gradient(135deg, #0d6efd, #0a58ca); }
+        .card { border: none; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+        .grid-board {
+            display: grid;
+            grid-template-columns: repeat(5, 62px);
+            grid-template-rows: repeat(5, 62px);
+            gap: 6px;
+            justify-content: center;
+            margin: 15px auto;
+        }
+        .grid-cell {
+            width: 62px; height: 62px;
+            border-radius: 8px;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            font-weight: bold; font-size: 0.85rem;
+            background-color: #e9ecef; color: #495057;
+            border: 2px solid #dee2e6;
+            transition: all 0.25s ease;
+        }
+        .cell-obstacle { background-color: #f8d7da; border-color: #f5c2c7; color: #842029; }
+        .cell-pickup { background-color: #fff3cd; border-color: #ffecb5; color: #664d03; }
+        .cell-dropoff { background-color: #d1e7dd; border-color: #badbcc; color: #0f5132; }
+        .cell-agent {
+            background-color: #0d6efd !important;
+            border-color: #084298 !important;
+            color: #fff !important;
+            transform: scale(1.06);
+            box-shadow: 0 4px 10px rgba(13, 110, 253, 0.4);
+        }
+        .badge-coord { font-size: 0.65rem; opacity: 0.75; }
+    </style>
+</head>
+<body>
+
+<nav class="navbar navbar-dark mb-4">
+    <div class="container">
+        <span class="navbar-brand fw-bold">TA-07 Pembelajaran Mesin — Implementasi Q-Learning Diskrit</span>
+        <span class="text-white-50 small">Ari Mauludin (301240044) | Kelas 5C</span>
+    </div>
+</nav>
+
+<div class="container mb-5">
+    <div class="row g-4">
+        <!-- PANEL KIRI: KONTROL HIPERPARAMETER -->
+        <div class="col-lg-4">
+            <div class="card p-3 mb-4">
+                <h5 class="fw-bold text-primary mb-3">1. Konfigurasi Pelatihan Q-Learning</h5>
+                <form id="rlForm">
+                    <div class="mb-3">
+                        <label for="alpha" class="form-label fw-semibold">Learning Rate (&alpha;) <span class="text-muted small">[0.01 - 1.0]</span></label>
+                        <input type="number" step="0.05" min="0.01" max="1.0" class="form-control" id="alpha" value="0.8" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="gamma" class="form-label fw-semibold">Discount Factor (&gamma;) <span class="text-muted small">[0.0 - 0.99]</span></label>
+                        <input type="number" step="0.05" min="0.0" max="0.99" class="form-control" id="gamma" value="0.9" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="decay_rate" class="form-label fw-semibold">Epsilon Decay Rate <span class="text-muted small">[0.0001 - 0.1]</span></label>
+                        <input type="number" step="0.0005" min="0.0001" max="0.1" class="form-control" id="decay_rate" value="0.002" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="episodes" class="form-label fw-semibold">Jumlah Episode Pelatihan <span class="text-muted small">[200 - 10000]</span></label>
+                        <input type="number" step="500" min="200" max="10000" class="form-control" id="episodes" value="3000" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="exp_mode" class="form-label fw-semibold">Skenario Eksperimen Pembanding (Langkah 5)</label>
+                        <select class="form-select" id="exp_mode">
+                            <option value="gamma_low" selected>Uji Gamma Rendah (&gamma; = 0.1 - Agen Miopik)</option>
+                            <option value="alpha_low">Uji Alpha Rendah (&alpha; = 0.05 - Belajar Lambat)</option>
+                        </select>
+                    </div>
+                    <button type="submit" id="btnTrain" class="btn btn-primary w-100 fw-bold py-2">
+                        Latih Agen & Jalankan Simulasi
+                    </button>
+                </form>
+            </div>
+
+            <!-- RINGKASAN ENVIRONMENT -->
+            <div class="card p-3">
+                <h6 class="fw-bold mb-2">Spesifikasi Skenario (TP-07)</h6>
+                <ul class="list-unstyled small mb-0">
+                    <li><strong>State Space:</strong> 25 Grid &times; 2 Paket &times; 2 Baterai = <strong>100 States</strong></li>
+                    <li><strong>Action Space:</strong> 5 Aksi (Atas, Bawah, Kiri, Kanan, Ambil/Antar)</li>
+                    <li><strong>Reward:</strong> Drop-off (+20), Pick-up (+5), Jalan (-1), Salah/Tabrak (-5), Macet/Habis Baterai (-10)</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- PANEL KANAN: HASIL SIMULASI, GRAFIK, & POLICY -->
+        <div class="col-lg-8">
+            <!-- METRIK UTAMA -->
+            <div class="row g-3 mb-4">
+                <div class="col-md-3">
+                    <div class="card p-3 text-center">
+                        <div class="small text-muted">Rata-Rata Reward Utama</div>
+                        <div class="fs-4 fw-bold text-primary" id="metricMain">-</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card p-3 text-center">
+                        <div class="small text-muted">Reward Pembanding</div>
+                        <div class="fs-4 fw-bold text-danger" id="metricExp">-</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card p-3 text-center">
+                        <div class="small text-muted">Total Langkah Optimal</div>
+                        <div class="fs-4 fw-bold text-dark" id="metricSteps">-</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card p-3 text-center">
+                        <div class="small text-muted">Status Pengiriman</div>
+                        <div class="fs-5 fw-bold text-success mt-1" id="metricStatus">-</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SIMULASI GRID INTERAKTIF -->
+            <div class="card p-3 mb-4">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h5 class="fw-bold mb-0">2. Simulasi Rute Optimal Agen (Grid 5&times;5)</h5>
+                    <div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPrevStep" disabled>&laquo; Prev</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnPlayPause" disabled>Play Animasi</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnNextStep" disabled>Next &raquo;</button>
+                    </div>
+                </div>
+
+                <div class="row align-items-center">
+                    <div class="col-md-6">
+                        <div id="gridBoard" class="grid-board"></div>
+                        <div class="text-center small text-muted">
+                            <span class="badge bg-primary">Kurir</span>
+                            <span class="badge bg-warning text-dark">P = Pick-up</span>
+                            <span class="badge bg-success">D = Drop-off</span>
+                            <span class="badge bg-danger">X = Macet</span>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="p-3 bg-light rounded border">
+                            <div class="fw-bold mb-2">Log Status Langkah: <span id="stepCounter" class="text-primary">0 / 0</span></div>
+                            <p class="mb-1 small"><strong>Posisi Koordinat:</strong> <span id="logPos">-</span></p>
+                            <p class="mb-1 small"><strong>Aksi Diambil:</strong> <span id="logAction">-</span></p>
+                            <p class="mb-1 small"><strong>Status Paket:</strong> <span id="logPkg">-</span></p>
+                            <p class="mb-1 small"><strong>Sisa Baterai:</strong> <span id="logBat">-</span></p>
+                            <p class="mb-1 small"><strong>Akumulasi Reward:</strong> <span id="logReward">-</span></p>
+                            <div class="alert alert-info py-1 px-2 mt-2 mb-0 small" id="logInfo">Klik "Latih Agen" untuk memulai simulasi.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- KURVA PEMBELAJARAN & EKSPERIMEN -->
+            <div class="card p-3 mb-4">
+                <h5 class="fw-bold mb-2">3. Analisis Kurva Pembelajaran & Eksperimen Hiperparameter</h5>
+                <div class="text-center mb-2">
+                    <img id="imgLearningCurve" class="img-fluid rounded border d-none" alt="Kurva Pembelajaran">
+                </div>
+                <div class="alert alert-secondary small mb-0" id="expAnalysisText">
+                    Grafik perbandingan konvergensi model utama dan model eksperimen akan tampil di sini setelah pelatihan.
+                </div>
+            </div>
+
+            <!-- VISUALISASI POLICY HEATMAP -->
+            <div class="card p-3 mb-4">
+                <h5 class="fw-bold mb-2">4. Visualisasi Kebijakan Optimal (Policy Heatmap)</h5>
+                <div class="text-center">
+                    <img id="imgPolicyHeatmap" class="img-fluid rounded border d-none" alt="Policy Heatmap">
+                </div>
+            </div>
+
+            <!-- SAMPEL Q-TABLE -->
+            <div class="card p-3">
+                <h5 class="fw-bold mb-2">5. Sampel Nilai Q-Table Terlatih</h5>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered table-hover small text-center mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>State ID</th>
+                                <th>Deskripsi State</th>
+                                <th>Atas (0)</th>
+                                <th>Bawah (1)</th>
+                                <th>Kiri (2)</th>
+                                <th>Kanan (3)</th>
+                                <th>Ambil/Antar (4)</th>
+                                <th>Aksi Optimal</th>
+                            </tr>
+                        </thead>
+                        <tbody id="qTableBody">
+                            <tr><td colspan="8" class="text-muted">Belum ada data Q-Table.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let trajectoryData = [];
+    let gridConfig = {
+        start: [0, 0],
+        pickup: [0, 4],
+        dropoff: [4, 4],
+        obstacles: [[1, 1], [2, 1], [2, 3], [3, 3]]
+    };
+    let currentStepIdx = 0;
+    let playInterval = null;
+
+    function renderGrid(stepData) {
+        const board = document.getElementById('gridBoard');
+        board.innerHTML = '';
+
+        for (let r = 0; r < 5; r++) {
+            for (let c = 0; c < 5; c++) {
+                const cell = document.createElement('div');
+                cell.className = 'grid-cell';
+                let label = '';
+
+                const isObstacle = gridConfig && gridConfig.obstacles.some(o => o[0] === r && o[1] === c);
+                const isPickup = gridConfig && gridConfig.pickup[0] === r && gridConfig.pickup[1] === c;
+                const isDropoff = gridConfig && gridConfig.dropoff[0] === r && gridConfig.dropoff[1] === c;
+                const isAgent = stepData && stepData.pos[0] === r && stepData.pos[1] === c;
+
+                if (isObstacle) { cell.classList.add('cell-obstacle'); label = 'X'; }
+                if (isPickup) { cell.classList.add('cell-pickup'); label = 'P'; }
+                if (isDropoff) { cell.classList.add('cell-dropoff'); label = 'D'; }
+                if (isAgent) { cell.classList.add('cell-agent'); label = 'KURIR'; }
+
+                cell.innerHTML = `<span>${label}</span><span class="badge-coord">(${r},${c})</span>`;
+                board.appendChild(cell);
+            }
+        }
+
+        if (stepData) {
+            const totalSteps = trajectoryData.length > 0 ? trajectoryData.length - 1 : 0;
+            document.getElementById('stepCounter').textContent = `${stepData.step} / ${totalSteps}`;
+            document.getElementById('logPos').textContent = `(${stepData.pos[0]}, ${stepData.pos[1]})`;
+            document.getElementById('logAction').textContent = stepData.action;
+            document.getElementById('logPkg').textContent = stepData.has_package === 1 ? 'Dibawa Kurir' : 'Belum Diambil';
+            document.getElementById('logBat').textContent = `${stepData.battery} langkah`;
+            document.getElementById('logReward').textContent = `${stepData.total_reward} (step: ${stepData.reward >= 0 ? '+' : ''}${stepData.reward})`;
+            document.getElementById('logInfo').textContent = stepData.info;
+        }
+    }
+
+    function stopAnimation() {
+        if (playInterval) {
+            clearInterval(playInterval);
+            playInterval = null;
+            document.getElementById('btnPlayPause').textContent = 'Play Animasi';
+        }
+    }
+
+    document.getElementById('btnPrevStep').addEventListener('click', () => {
+        stopAnimation();
+        if (currentStepIdx > 0) {
+            currentStepIdx--;
+            renderGrid(trajectoryData[currentStepIdx]);
+        }
+    });
+
+    document.getElementById('btnNextStep').addEventListener('click', () => {
+        stopAnimation();
+        if (currentStepIdx < trajectoryData.length - 1) {
+            currentStepIdx++;
+            renderGrid(trajectoryData[currentStepIdx]);
+        }
+    });
+
+    document.getElementById('btnPlayPause').addEventListener('click', () => {
+        if (playInterval) {
+            stopAnimation();
+            return;
+        }
+        if (currentStepIdx >= trajectoryData.length - 1) currentStepIdx = 0;
+        document.getElementById('btnPlayPause').textContent = 'Pause';
+        playInterval = setInterval(() => {
+            if (currentStepIdx < trajectoryData.length - 1) {
+                currentStepIdx++;
+                renderGrid(trajectoryData[currentStepIdx]);
+            } else {
+                stopAnimation();
+            }
+        }, 550);
+    });
+
+    document.getElementById('rlForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        stopAnimation();
+
+        const btn = document.getElementById('btnTrain');
+        btn.disabled = true;
+        btn.textContent = 'Sedang Melatih Agen Q-Learning...';
+
+        const payload = {
+            alpha: document.getElementById('alpha').value,
+            gamma: document.getElementById('gamma').value,
+            decay_rate: document.getElementById('decay_rate').value,
+            episodes: document.getElementById('episodes').value,
+            exp_mode: document.getElementById('exp_mode').value
+        };
+
+        try {
+            const response = await fetch('/api/run_rl', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+
+            if (result.status === 'success') {
+                document.getElementById('metricMain').textContent = result.metrics.avg_reward_main;
+                document.getElementById('metricExp').textContent = result.metrics.avg_reward_exp;
+                document.getElementById('metricSteps').textContent = `${result.metrics.total_steps} Langkah`;
+                document.getElementById('metricStatus').textContent = result.metrics.goal_reached ? 'Terkirim (+)' : 'Gagal (-)';
+                document.getElementById('metricStatus').className = result.metrics.goal_reached
+                    ? 'fs-5 fw-bold text-success mt-1' : 'fs-5 fw-bold text-danger mt-1';
+
+                const imgLC = document.getElementById('imgLearningCurve');
+                imgLC.src = 'data:image/png;base64,' + result.charts.learning_curve;
+                imgLC.classList.remove('d-none');
+
+                const imgPH = document.getElementById('imgPolicyHeatmap');
+                imgPH.src = 'data:image/png;base64,' + result.charts.policy_heatmap;
+                imgPH.classList.remove('d-none');
+
+                document.getElementById('expAnalysisText').textContent = result.exp_analysis;
+
+                // Isi Q-Table
+                const tbody = document.getElementById('qTableBody');
+                tbody.innerHTML = '';
+                result.q_sample.forEach(row => {
+                    tbody.innerHTML += `
+                        <tr>
+                            <td>${row.state_id}</td>
+                            <td class="text-start">${row.desc}</td>
+                            <td>${row.values[0]}</td>
+                            <td>${row.values[1]}</td>
+                            <td>${row.values[2]}</td>
+                            <td>${row.values[3]}</td>
+                            <td>${row.values[4]}</td>
+                            <td class="fw-bold text-primary">${row.best_action}</td>
+                        </tr>
+                    `;
+                });
+
+                // Setup Grid & Animasi
+                gridConfig = result.grid_config;
+                trajectoryData = result.trajectory;
+                currentStepIdx = 0;
+                renderGrid(trajectoryData[0]);
+
+                document.getElementById('btnPrevStep').disabled = false;
+                document.getElementById('btnPlayPause').disabled = false;
+                document.getElementById('btnNextStep').disabled = false;
+            } else {
+                alert(result.message || 'Terjadi kesalahan saat memproses parameter.');
+            }
+        } catch (err) {
+            alert('Gagal terhubung ke server Flask.');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Latih Agen & Jalankan Simulasi';
+        }
+    });
+
+    // Render posisi awal lengkap saat pertama kali halaman dibuka
+    renderGrid({
+        pos: [0, 0],
+        step: 0,
+        action: 'Start',
+        has_package: 0,
+        battery: 14,
+        reward: 0,
+        total_reward: 0,
+        info: 'Klik "Latih Agen & Jalankan Simulasi" untuk memulai.'
+    });
+</script>
+</body>
+</html>
